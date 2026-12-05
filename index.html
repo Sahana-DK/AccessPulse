@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AccessPulse — Know Before You Go | Temporary Accessibility Barrier Intelligence</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <!-- Prototype & Sample Data Notice -->
+  <div class="demo-banner" role="region" aria-label="Prototype status notice">
+    <span>
+      <strong>SQLite-Backed Prototype:</strong> Seeded places &amp; initial complaints are <em>clearly labelled sample data</em>. New reports, verifications, claims, and owner/admin actions persist in SQLite (<code>accesspulse.db</code>).
+    </span>
+    <button type="button" id="resetDemoBtn" class="demo-reset-btn">Reset Demo DB</button>
+  </div>
+
+  <!-- Site Header -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <button type="button" class="brand" data-nav="home" aria-label="AccessPulse Home">
+        <span class="brand-mark" aria-hidden="true">AP</span>
+        <span>AccessPulse</span>
+      </button>
+
+      <button type="button" id="mobileMenuToggle" class="mobile-menu-toggle" aria-expanded="false" aria-controls="mainNav">
+        Menu
+      </button>
+
+      <nav id="mainNav" class="nav-links" aria-label="Primary navigation">
+        <button type="button" class="nav-btn active" data-nav="home">Home</button>
+        <button type="button" class="nav-btn" data-nav="map">Explore Map</button>
+        <button type="button" class="nav-btn" data-nav="verify">Verify Queue</button>
+        <button type="button" class="nav-btn" data-nav="report">Report an Issue</button>
+        <button type="button" class="nav-btn" data-nav="dashboard" id="userDashNavBtn" hidden>My Dashboard</button>
+        <button type="button" class="nav-btn" data-nav="owner" id="ownerNavBtn" hidden>Owner Dashboard</button>
+        <button type="button" class="nav-btn" data-nav="admin" id="adminNavBtn" hidden>Admin</button>
+        <button type="button" class="nav-btn" data-nav="about">About</button>
+      </nav>
+
+      <div id="headerAuthArea" class="account-switcher">
+        <!-- Populated dynamically based on authenticated session -->
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- ==================== 1. HOME VIEW ==================== -->
+    <section id="view-home" class="view-section active" aria-labelledby="home-heading">
+      <div class="hero">
+        <div class="container hero-grid">
+          <div>
+            <span class="eyebrow">Civic-Tech Accessibility Signal &bull; SQLite Live Prototype</span>
+            <h1 id="home-heading">Know before you go.</h1>
+            <p class="hero-tagline">Accessibility that changes. Information that keeps up.</p>
+            <p class="hero-desc">
+              A venue may have a lift or ramp on paper, yet a broken elevator or parked van can block access today.
+              AccessPulse tracks <strong>temporary accessibility barriers</strong> with timestamps, independent community confirmation, and verified place-owner updates.
+            </p>
+
+            <div class="hero-search-wrap">
+              <form id="heroSearchForm" class="hero-search-form" role="search" aria-label="Search sample public places">
+                <label for="heroSearchInput" class="sr-only">Search place name, area, or category</label>
+                <input
+                  type="search"
+                  id="heroSearchInput"
+                  placeholder="Search a place (e.g., MG Road Metro, Bowring Hospital, Library)..."
+                  autocomplete="off"
+                />
+                <button type="submit" class="btn btn-primary">Search</button>
+              </form>
+              <div id="heroSuggestions" class="search-suggestions" hidden></div>
+            </div>
+
+            <div class="hero-actions">
+              <button type="button" class="btn btn-primary" data-nav="map">Explore Live Map</button>
+              <button type="button" class="btn btn-teal" data-nav="report">Report an Accessibility Issue</button>
+              <button type="button" class="btn btn-outline" id="heroSignInBtn">Sign In / Demo Accounts</button>
+            </div>
+          </div>
+
+          <aside class="hero-summary-card" aria-label="Live sample dataset summary">
+            <h2>
+              <span>Live Sample Snapshot</span>
+              <span class="status-badge neutral">SQLite Data</span>
+            </h2>
+            <div class="stat-grid" id="homeStatsGrid"></div>
+            <p class="field-hint" style="margin: 0;">
+              <strong>Single-Account Model:</strong> One account works everywhere. Verified place owners manage only their approved place(s) and can still submit visitor reports for any other venue.
+            </p>
+          </aside>
+        </div>
+      </div>
+
+      <!-- Map Status Legend -->
+      <div class="container section-block">
+        <h2 class="section-title">How to read AccessPulse status markers</h2>
+        <p class="section-subtitle">
+          Status combines report state, verification, and recency — and never relies on colour alone.
+        </p>
+
+        <div class="legend-grid">
+          <article class="legend-card">
+            <span class="status-badge red">&#9888; RED &mdash; Active Reported Barrier</span>
+            <h3>Confirmed obstacle present</h3>
+            <p>
+              At least one confirmed, unresolved accessibility barrier is currently recorded for this place (e.g., broken lift or blocked ramp).
+            </p>
+          </article>
+
+          <article class="legend-card">
+            <span class="status-badge yellow">&#9203; YELLOW &mdash; Needs Attention</span>
+            <h3>Unverified, disputed, or stale</h3>
+            <p>
+              No confirmed active barrier, but one or more reports are newly submitted, disputed, outdated, or awaiting resolution confirmation.
+            </p>
+          </article>
+
+          <article class="legend-card">
+            <span class="status-badge green">&#10003; GREEN &mdash; No Active Reports</span>
+            <h3>No current complaints recorded</h3>
+            <p>
+              No active or pending accessibility barriers are currently recorded on AccessPulse for this location.
+            </p>
+          </article>
+        </div>
+
+        <div class="disclaimer-box" role="note">
+          <strong>Important Green-Status Disclaimer:</strong> Green does <strong>not</strong> certify or guarantee that a place is fully accessible. It only indicates that AccessPulse currently has no active accessibility complaints recorded for that location. Always verify critical arrangements with the venue when needed.
+        </div>
+      </div>
+
+      <!-- How It Works -->
+      <div class="container section-block" style="padding-top: 0;">
+        <h2 class="section-title">How AccessPulse works</h2>
+        <p class="section-subtitle">A transparent loop between visitors, independent verifiers, and verified place owners.</p>
+        <div class="steps-grid">
+          <article class="step-card">
+            <span class="step-num" aria-hidden="true">1</span>
+            <h3>Search &amp; check freshness</h3>
+            <p>
+              Look up a transit station, hospital, library, or campus. See active barriers alongside when each report was last confirmed.
+            </p>
+          </article>
+          <article class="step-card">
+            <span class="step-num" aria-hidden="true">2</span>
+            <h3>Report or confirm barriers</h3>
+            <p>
+              Signed-in visitors submit structured issues with optional photos, or confirm/dispute an existing report from another visitor.
+            </p>
+          </article>
+          <article class="step-card">
+            <span class="step-num" aria-hidden="true">3</span>
+            <h3>Owner updates &amp; audit trail</h3>
+            <p>
+              Admin-verified facility owners post official responses and handling updates for their own places without erasing community report history.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. EXPLORE MAP & PLACE DETAILS VIEW ==================== -->
+    <section id="view-map" class="view-section" aria-labelledby="map-heading">
+      <div class="container">
+        <div class="toolbar-row" style="margin-bottom: 0.75rem;">
+          <div>
+            <h1 id="map-heading" style="margin: 0; font-size: 1.65rem;">Accessibility Barrier Map</h1>
+            <p style="margin: 0.15rem 0 0; color: var(--slate-600); font-size: 0.92rem;">
+              Select any marker or place card to inspect status reasons, report history, and verification signals.
+            </p>
+          </div>
+          <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+            <button type="button" id="toggleListMobileBtn" class="btn btn-outline btn-sm">List View (All Places)</button>
+            <button type="button" class="btn btn-teal btn-sm" data-nav="report">+ Report Barrier</button>
+          </div>
+        </div>
+
+        <div class="map-toolbar">
+          <div class="toolbar-row">
+            <div class="search-input-group">
+              <label for="mapSearchInput" class="sr-only">Filter places by name or address</label>
+              <input
+                type="search"
+                id="mapSearchInput"
+                class="text-input"
+                placeholder="Search sample places by name, street, or category..."
+              />
+              <button type="button" id="geocodeBtn" class="btn btn-outline btn-sm" title="Lookup address via OpenStreetMap Nominatim">
+                OSM Lookup
+              </button>
+            </div>
+
+            <div style="min-width: 200px;">
+              <label for="categoryFilterSelect" class="sr-only">Filter by place category</label>
+              <select id="categoryFilterSelect" class="select-input">
+                <option value="ALL">All Place Categories</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="geocodeNotice" class="alert-banner alert-info" hidden style="margin-bottom:0;"></div>
+
+          <div class="toolbar-row">
+            <div class="filter-pills" role="group" aria-label="Filter places by accessibility status">
+              <button type="button" class="pill-btn active" data-status-filter="ALL">All Statuses</button>
+              <button type="button" class="pill-btn" data-status-filter="RED">&#9888; Red: Active Barrier</button>
+              <button type="button" class="pill-btn" data-status-filter="YELLOW">&#9203; Yellow: Needs Attention</button>
+              <button type="button" class="pill-btn" data-status-filter="GREEN">&#10003; Green: No Active Reports</button>
+            </div>
+            <span id="mapResultCount" style="font-size: 0.85rem; color: var(--slate-600); font-weight: 600;"></span>
+          </div>
+        </div>
+
+        <div class="map-workspace">
+          <div class="map-card">
+            <div id="mapCanvas" class="map-canvas" aria-label="Interactive map of sample public places"></div>
+            <div class="map-footer-bar">
+              <span><strong>Markers:</strong> &#9888; Red = Active &bull; &#9203; Yellow = Attention Needed &bull; &#10003; Green = No Active Reports</span>
+              <button type="button" id="resetMapZoomBtn" class="btn btn-outline btn-sm">Reset Map View</button>
+            </div>
+          </div>
+
+          <aside id="sidePanel" class="side-panel" aria-live="polite" aria-label="Place details and accessible list"></aside>
+        </div>
+
+        <div class="disclaimer-box" role="note">
+          <strong>Green-Status Reminder:</strong> A green marker means zero active or pending complaints are currently recorded in AccessPulse — it does <strong>not</strong> guarantee full physical accessibility. Sample coordinates represent demonstration landmarks only.
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. REPORT ISSUE VIEW ==================== -->
+    <section id="view-report" class="view-section" aria-labelledby="report-heading">
+      <div class="container">
+        <div class="form-card">
+          <h1 id="report-heading" style="margin: 0 0 0.35rem; font-size: 1.65rem;">Report an Accessibility Barrier</h1>
+          <p id="reportAuthIntro" style="margin: 0 0 1rem; color: var(--slate-600);"></p>
+
+          <div id="reportAuthGate" class="alert-banner alert-warning" hidden>
+            <strong>Sign in required:</strong> Registered users (including verified owners reporting about other places) can submit reports.
+            <div style="margin-top:0.5rem;">
+              <button type="button" class="btn btn-primary btn-sm" id="reportSignInBtn">Sign In / Use Demo Account</button>
+            </div>
+          </div>
+
+          <div id="reportFeedback" hidden></div>
+
+          <form id="reportForm" novalidate>
+            <div class="form-group">
+              <label for="reportPlaceSelect">1. Select Public Place <span aria-hidden="true">*</span></label>
+              <select id="reportPlaceSelect" class="select-input" required></select>
+            </div>
+
+            <div class="form-group">
+              <label for="reportCategorySelect">2. Barrier Category <span aria-hidden="true">*</span></label>
+              <select id="reportCategorySelect" class="select-input" required></select>
+            </div>
+
+            <div id="duplicateWarningBox" class="alert-banner alert-warning" hidden></div>
+
+            <div class="form-group">
+              <label for="reportTitleInput">3. Short Issue Title <span aria-hidden="true">*</span></label>
+              <input
+                type="text"
+                id="reportTitleInput"
+                class="text-input"
+                maxlength="120"
+                placeholder="e.g., Main entrance ramp blocked by scaffolding"
+                required
+              />
+            </div>
+
+            <div class="form-group">
+              <label for="reportDescInput">4. Factual Description <span aria-hidden="true">*</span></label>
+              <textarea
+                id="reportDescInput"
+                class="textarea-input"
+                rows="4"
+                maxlength="600"
+                placeholder="Describe what is blocked or out of service, which entrance/floor is affected, and any visible signage."
+                required
+              ></textarea>
+              <p class="field-hint">Keep descriptions factual. Avoid sharing private personal information.</p>
+            </div>
+
+            <div class="form-group">
+              <label for="reportObservedInput">5. Time Observed</label>
+              <input type="datetime-local" id="reportObservedInput" class="text-input" />
+            </div>
+
+            <div class="form-group">
+              <label for="reportPhotoInput">6. Optional Supporting Photo (PNG/JPEG/WEBP, max 3 MB)</label>
+              <input type="file" id="reportPhotoInput" accept="image/png, image/jpeg, image/webp" class="text-input" />
+              <p class="field-hint">Privacy notice: Please avoid including identifiable faces or vehicle license plates. Validated and saved safely on the server.</p>
+              <img id="reportPhotoPreview" class="report-photo" alt="Uploaded barrier preview" hidden />
+            </div>
+
+            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 1.25rem;">
+              <button type="submit" class="btn btn-primary" id="submitReportBtn">Submit Accessibility Report</button>
+              <button type="button" class="btn btn-outline" data-nav="map">Cancel &amp; Return to Map</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. USER DASHBOARD VIEW ==================== -->
+    <section id="view-dashboard" class="view-section" aria-labelledby="userdash-heading">
+      <div class="container">
+        <div class="toolbar-row" style="margin-bottom: 1rem;">
+          <div>
+            <h1 id="userdash-heading" style="margin: 0; font-size: 1.65rem;">My Account &amp; Reports</h1>
+            <p id="userDashSubtitle" style="margin: 0.2rem 0 0; color: var(--slate-600);"></p>
+          </div>
+          <button type="button" class="btn btn-teal btn-sm" data-nav="report">+ New Barrier Report</button>
+        </div>
+        <div id="userDashboardContent"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 5. OWNER DASHBOARD VIEW ==================== -->
+    <section id="view-owner" class="view-section" aria-labelledby="owner-heading">
+      <div class="container">
+        <div class="toolbar-row" style="margin-bottom: 1rem;">
+          <div>
+            <h1 id="owner-heading" style="margin: 0; font-size: 1.65rem;">Verified Place Owner Dashboard</h1>
+            <p id="ownerSubtitle" style="margin: 0.2rem 0 0; color: var(--slate-600);"></p>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" data-nav="map">Browse Map as Visitor</button>
+        </div>
+        <div id="ownerDashboardContent"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 6. ADMIN DASHBOARD VIEW ==================== -->
+    <section id="view-admin" class="view-section" aria-labelledby="admin-heading">
+      <div class="container">
+        <div class="toolbar-row" style="margin-bottom: 1rem;">
+          <div>
+            <h1 id="admin-heading" style="margin: 0; font-size: 1.65rem;">Platform Administrator &amp; Moderation</h1>
+            <p style="margin: 0.2rem 0 0; color: var(--slate-600);">Review ownership claims, user/owner moderation requests, and audit logs.</p>
+          </div>
+        </div>
+        <div id="adminDashboardContent"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 6B. VERIFY REPORTS QUEUE VIEW ==================== -->
+    <section id="view-verify" class="view-section" aria-labelledby="verify-heading">
+      <div class="container">
+        <div class="toolbar-row" style="margin-bottom: 1rem;">
+          <div>
+            <h1 id="verify-heading" style="margin: 0; font-size: 1.65rem;">Community Verification Queue</h1>
+            <p style="margin: 0.2rem 0 0; color: var(--slate-600);">
+              Reports currently awaiting independent confirmation, reconfirmation due to age, dispute resolution, or owner resolution confirmation.
+            </p>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" data-nav="map">Back to Map</button>
+        </div>
+        <div id="verifyQueueContent"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 7. ABOUT VIEW ==================== -->
+    <section id="view-about" class="view-section" aria-labelledby="about-heading">
+      <div class="container">
+        <div class="form-card" style="max-width: 860px;">
+          <h1 id="about-heading" style="margin-top: 0;">About AccessPulse &amp; Freshness Engine</h1>
+          <p>
+            <strong>Core Insight:</strong> A public place may be designed to be accessible, yet temporary barriers — a broken lift, a blocked wheelchair ramp, construction debris — can make it unusable at the exact moment someone visits.
+          </p>
+
+          <h2>Two Separate Signals: Verification vs. Freshness</h2>
+          <ul>
+            <li>
+              <strong>Verification</strong> answers: <em>How much supporting evidence exists?</em> Reports are labelled <code>Awaiting confirmation</code>, <code>Community-confirmed</code>, <code>Owner response received</code>, or <code>Disputed</code>.
+            </li>
+            <li>
+              <strong>Freshness</strong> answers: <em>How recently was this condition observed or confirmed?</em> The server calculates exponential decay:
+              <code>F = 100 &times; 2^(-t / H)</code> with configurable half-life <code>H = 6 hours</code>. Freshness is strictly a recency signal, never a probability of truth.
+            </li>
+          </ul>
+
+          <h2>Single-Account, Place-Scoped Ownership Security</h2>
+          <p>
+            Users register one account. Any registered user can submit barrier reports anywhere and request ownership of a place. Only after an Administrator approves a claim does the account unlock the Owner Dashboard—and the Python/SQLite backend enforces <code>place_id</code> ownership on every owner API request.
+          </p>
+
+          <button type="button" class="btn btn-primary" data-nav="map">Open Interactive Map</button>
+
+          <div class="alert-banner alert-info" style="margin-top:1.25rem;" role="note">
+            <strong>Responsible Use Statement:</strong> AccessPulse is an informational community tool. Reports may be incomplete, delayed or incorrect. Users should check important access arrangements with the venue or service provider when necessary. This prototype is not an emergency service and does not guarantee a safe or accessible journey.
+          </div>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:1.5rem 0;" />
+          <div id="analyticsSummary"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="authModalTitle" style="margin:0;font-size:1.3rem;">Sign In or Register</h2>
+        <button type="button" id="closeAuthModalBtn" class="btn btn-outline btn-sm" aria-label="Close authentication modal">Close</button>
+      </div>
+
+      <div class="tab-row">
+        <button type="button" class="btn btn-primary btn-sm" id="tabLoginBtn">Sign In</button>
+        <button type="button" class="btn btn-outline btn-sm" id="tabRegisterBtn">Create Account</button>
+      </div>
+
+      <div id="authFeedback" hidden></div>
+
+      <form id="loginForm">
+        <div class="form-group">
+          <label for="loginEmail">Email</label>
+          <input type="email" id="loginEmail" class="text-input" required placeholder="you@example.com" />
+        </div>
+        <div class="form-group">
+          <label for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" class="text-input" required placeholder="Enter password" />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Sign In</button>
+      </form>
+
+      <form id="registerForm" hidden>
+        <div class="form-group">
+          <label for="regName">Full Name</label>
+          <input type="text" id="regName" class="text-input" required placeholder="Your name" />
+        </div>
+        <div class="form-group">
+          <label for="regEmail">Email</label>
+          <input type="email" id="regEmail" class="text-input" required placeholder="you@example.com" />
+        </div>
+        <div class="form-group">
+          <label for="regPassword">Password (min 6 characters)</label>
+          <input type="password" id="regPassword" class="text-input" required minlength="6" placeholder="Choose a password" />
+        </div>
+        <button type="submit" class="btn btn-teal" style="width:100%;">Create Normal Account</button>
+      </form>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:1.15rem 0;" />
+      <div>
+        <strong style="font-size:0.86rem;">Local Hackathon Demo Accounts (Real Server Auth):</strong>
+        <div class="demo-quick-grid">
+          <button type="button" class="btn btn-outline btn-sm" data-demo-login="maya.demo@accesspulse.example" data-demo-pass="DemoPass123!">
+            Maya Lin (Visitor)
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" data-demo-login="arjun.demo@accesspulse.example" data-demo-pass="DemoPass123!">
+            Arjun (Metro/Hospital Owner)
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" data-demo-login="priya.demo@accesspulse.example" data-demo-pass="DemoPass123!">
+            Priya (Library Owner)
+          </button>
+          <button type="button" class="btn btn-outline btn-sm" data-demo-login="admin.demo@accesspulse.example" data-demo-pass="AdminPass123!">
+            Rohan (Platform Admin)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div>
+        <strong>AccessPulse</strong> &mdash; "Accessibility that changes. Information that keeps up."
+      </div>
+      <div>
+        Informational community prototype. Always verify critical access arrangements with the venue.
+      </div>
+    </div>
+  </footer>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
