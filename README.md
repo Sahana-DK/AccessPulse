@@ -71,3 +71,15 @@ Open **http://127.0.0.1:8000** in your browser.
 ```powershell
 python test_accesspulse.py
 ```
+
+---
+
+## Render Free Deployment & Temporary Data Notice
+
+A Render Blueprint is included in [render.yaml](file:///c:/Users/HP/Desktop/hackthon/render.yaml) (`plan: free`, no persistent disk):
+
+- **Environment Variables:** `HOST=0.0.0.0`, `AP_DISABLE_DEMO_RESET=0` (keeps **Reset Demo DB** active for judges), `AP_DB_PATH=./accesspulse.db`, `AP_UPLOADS_DIR=./uploads`.
+- **Automatic Cold-Start Initialization:** On every startup, `init_app_db()` creates the SQLite schema and seeds demo places, accounts, and sample reports automatically if the database file is missing.
+- **Temporary Storage Notice (Important):** Render's Free tier uses an ephemeral filesystem. Any newly registered accounts, user-submitted barrier reports, confirmations, owner updates, and **uploaded image files (`uploads/`)** are temporary and will reset to the seeded demo dataset when the service sleeps after inactivity, restarts, or redeploys.
+- **Rollback / Take Offline:** In the Render Dashboard, use **Deploys → Rollback** to revert to a previous deploy, or **Settings → Suspend Service** to take the site offline immediately without deleting code.
+

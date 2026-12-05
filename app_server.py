@@ -8,6 +8,8 @@ import json
 import mimetypes
 import os
 import secrets
+import signal
+import threading
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -17,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import db
 
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
-UPLOADS_DIR = os.path.join(ROOT_DIR, "uploads")
+UPLOADS_DIR = os.environ.get("AP_UPLOADS_DIR", os.path.join(ROOT_DIR, "uploads"))
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 
 SESSION_COOKIE_NAME = "ap_session"
@@ -207,7 +209,8 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
             user = self._get_authenticated_user(conn)
 
             if path == "/api/health":
-                self._send_json(200, {"ok": True, "database": "sqlite"})
+                places_count = conn.execute("SELECT COUNT(*) FROM places").fetchone()[0]
+                self._send_json(200, {"ok": True, "database": "sqlite", "places": places_count})
                 return
 
             if path == "/api/config":
@@ -1437,6 +1440,7 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
 class AccessPulseHTTPServer(ThreadingHTTPServer):
     # On Windows, SO_REUSEADDR lets a second server bind over an existing server on the same port.
     allow_reuse_address = os.name != "nt"
+    daemon_threads = True
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
@@ -1447,8 +1451,23 @@ def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
         raise SystemExit(
             f"Port {port} is already in use ({exc}). Stop any older server instance or set PORT=8080."
         ) from exc
+
+    def _graceful_shutdown(signum, _frame):
+        print(f"Received signal {signum}; shutting down AccessPulse gracefully...")
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    for sig_name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, _graceful_shutdown)
+
     print(f"AccessPulse full-stack server running at http://{host}:{port}")
-    server.serve_forever()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
 
 
 if __name__ == "__main__":

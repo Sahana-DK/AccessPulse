@@ -9,7 +9,8 @@ import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "accesspulse.db")
+DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "accesspulse.db")
+DB_PATH = os.environ.get("AP_DB_PATH", DEFAULT_DB_PATH)
 FRESHNESS_HALF_LIFE_HOURS = 6.0
 RECONFIRM_THRESHOLD_HOURS = 6.0
 EXPIRE_THRESHOLD_HOURS = 48.0
@@ -66,9 +67,13 @@ def verify_password(password: str, stored_hash: str, salt: str) -> bool:
 
 
 def get_connection(db_path: str = DB_PATH) -> sqlite3.Connection:
-    conn = sqlite3.connect(db_path)
+    parent = os.path.dirname(os.path.abspath(db_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
     return conn
 
 

@@ -1,0 +1,23 @@
+# Render Blueprint for AccessPulse — Free Hackathon Prototype Configuration
+# IMPORTANT: On Render's Free plan, the filesystem is ephemeral (no persistent disk).
+# User-submitted reports, accounts, and uploaded photos are temporary and reset
+# to the seeded demo dataset whenever the service sleeps, restarts, or redeploys.
+
+services:
+  - type: web
+    name: accesspulse
+    runtime: python
+    plan: free
+    buildCommand: python --version
+    startCommand: python app_server.py
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: AP_DISABLE_DEMO_RESET
+        value: "0"
+      - key: AP_DB_PATH
+        value: ./accesspulse.db
+      - key: AP_UPLOADS_DIR
+        value: ./uploads
