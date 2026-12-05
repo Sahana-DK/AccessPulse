@@ -252,10 +252,26 @@ class AccessPulseTestSuite(unittest.TestCase):
         visitor = ApiClient(self.base_url)
         s, qdata = visitor.request("GET", "/api/verify-queue")
         self.assertEqual(s, 200)
+        s_slash, qdata_slash = visitor.request("GET", "/api/verify-queue/")
+        self.assertEqual(s_slash, 200)
+        self.assertEqual(len(qdata["queue"]), len(qdata_slash["queue"]))
         qids = {item["id"] for item in qdata["queue"]}
         self.assertIn("rep-103", qids)
         self.assertIn("rep-104", qids)
         self.assertIn("rep-106", qids)
+
+        # Verify homepage live statistics come from SQLite analytics
+        s_ana, ana = visitor.request("GET", "/api/analytics")
+        self.assertEqual(s_ana, 200)
+        self.assertGreaterEqual(ana["placesTracked"], 8)
+        self.assertGreaterEqual(ana["communityVerifications"], 10)
+        self.assertIn("activeReports", ana)
+        self.assertIn("resolvedIssues", ana)
+
+        # Verify hero image and HTML serve cleanly
+        with urllib.request.urlopen(self.base_url + "/hero-entrance.jpg", timeout=5) as img_resp:
+            self.assertEqual(img_resp.status, 200)
+            self.assertGreater(len(img_resp.read()), 1000)
 
         # Reopen a resolved barrier (rep-107 at Cubbon Park East Gate) -> GREEN turns YELLOW
         maya = ApiClient(self.base_url)
@@ -273,6 +289,126 @@ class AccessPulseTestSuite(unittest.TestCase):
         _, cfg = admin.request("GET", "/api/config")
         self.assertEqual(cfg["freshnessHalfLifeHours"], 4.0)
         self.assertEqual(cfg["reconfirmThresholdHours"], 3.0)
+
+    def test_06_confirm_yellow_to_red_after_dispute_reopen_and_stale(self):
+        # 1. Stale report rep-104 at State Central Library (YELLOW -> RED when confirmed by 2nd user)
+        arjun = ApiClient(self.base_url)
+        arjun.request("POST", "/api/auth/login", {"email": "arjun.demo@accesspulse.example", "password": "DemoPass123!"})
+        s, _ = arjun.request("POST", "/api/complaints/rep-104/verify", {"action": "CONFIRM"})
+        self.assertEqual(s, 200)
+        _, lib = arjun.request("GET", "/api/places/place-library-central")
+        self.assertEqual(lib["place"]["summary"]["color"], "RED")
+
+        # 2. Disputed report rep-106 at Central College: Priya previously disputed; when Priya confirms, active dispute clears -> RED with Maya+Priya confirms
+        priya = ApiClient(self.base_url)
+        priya.request("POST", "/api/auth/login", {"email": "priya.demo@accesspulse.example", "password": "DemoPass123!"})
+        s, _ = priya.request("POST", "/api/complaints/rep-106/verify", {"action": "CONFIRM"})
+        self.assertEqual(s, 200)
+        _, college = priya.request("GET", "/api/places/place-college-central")
+        self.assertEqual(college["place"]["summary"]["color"], "RED")
+
+        # 3. Clear -> Reopen -> Confirm: old disputes/confirms before CLEAR do not block new cycle from turning RED
+        s, _ = priya.request("POST", "/api/complaints/rep-106/verify", {"action": "CLEAR"})
+        self.assertEqual(s, 200)
+        s, _ = priya.request("POST", "/api/complaints/rep-106/verify", {"action": "REOPEN"})
+        self.assertEqual(s, 200)
+        _, college_y = priya.request("GET", "/api/places/place-college-central")
+        self.assertEqual(college_y["place"]["summary"]["color"], "YELLOW")
+
+        s, _ = arjun.request("POST", "/api/complaints/rep-106/verify", {"action": "CONFIRM"})
+        self.assertEqual(s, 200)
+        _, college_r = arjun.request("GET", "/api/places/place-college-central")
+        self.assertEqual(college_r["place"]["summary"]["color"], "RED")
+
+    def test_07_in_app_notifications_and_backend_duplicate_check(self):
+        # Unauthenticated notification read fails with 401
+        anon = ApiClient(self.base_url)
+        s, _ = anon.request("GET", "/api/notifications")
+        self.assertEqual(s, 401)
+
+        # Maya already submitted rep-104 (FOOTPATH_OBSTRUCTED at place-library-central) -> actually created 18h ago, so let's test fresh submission + duplicate check!
+        maya = ApiClient(self.base_url)
+        maya.request("POST", "/api/auth/login", {"email": "maya.demo@accesspulse.example", "password": "DemoPass123!"})
+        s, created = maya.request(
+            "POST",
+            "/api/complaints",
+            {
+                "placeId": "place-metro-mg",
+                "category": "RAMP_BLOCKED",
+                "title": "Exit A ramp blocked by vendor carts",
+                "description": "Three pushcarts are parked across the Exit A wheelchair ramp.",
+            },
+        )
+        self.assertEqual(s, 201)
+
+        # Same user submitting another open report in same (place, category) within 24h is blocked (409)
+        s, dup_same = maya.request(
+            "POST",
+            "/api/complaints",
+            {
+                "placeId": "place-metro-mg",
+                "category": "RAMP_BLOCKED",
+                "title": "Exit A ramp still blocked",
+                "description": "Pushcarts blocking Exit A ramp.",
+            },
+        )
+        self.assertEqual(s, 409)
+        self.assertTrue(dup_same["existingComplaint"]["sameReporter"])
+
+        # Different user (Priya) submitting a very similar report is flagged 409 unless allowDistinct=True
+        priya = ApiClient(self.base_url)
+        priya.request("POST", "/api/auth/login", {"email": "priya.demo@accesspulse.example", "password": "DemoPass123!"})
+        s, dup_cross = priya.request(
+            "POST",
+            "/api/complaints",
+            {
+                "placeId": "place-metro-mg",
+                "category": "RAMP_BLOCKED",
+                "title": "Exit A ramp blocked by vendor carts",
+                "description": "Pushcarts parked across the Exit A ramp entrance.",
+            },
+        )
+        self.assertEqual(s, 409)
+        self.assertFalse(dup_cross["existingComplaint"]["sameReporter"])
+
+        # With allowDistinct=True, Priya can submit a genuinely distinct ramp barrier
+        s, distinct_res = priya.request(
+            "POST",
+            "/api/complaints",
+            {
+                "placeId": "place-metro-mg",
+                "category": "RAMP_BLOCKED",
+                "title": "Exit C west ramp blocked by road barriers",
+                "description": "Road barriers placed on Exit C ramp.",
+                "allowDistinct": True,
+            },
+        )
+        self.assertEqual(s, 201)
+
+        # Arjun (owner of place-metro-mg) received notifications for the new reports and can mark them read
+        arjun = ApiClient(self.base_url)
+        arjun.request("POST", "/api/auth/login", {"email": "arjun.demo@accesspulse.example", "password": "DemoPass123!"})
+        s, notif_res = arjun.request("GET", "/api/notifications")
+        self.assertEqual(s, 200)
+        self.assertGreaterEqual(notif_res["unreadCount"], 2)
+
+        # Arjun responds to Maya's new report -> Maya receives OWNER_RESPONSE notification
+        s, _ = arjun.request(
+            "POST",
+            f"/api/owner/complaints/{created['complaint']['id']}/respond",
+            {"status": "OWNER_ACKNOWLEDGED", "responseText": "Security team dispatched to clear Exit A ramp."},
+        )
+        self.assertEqual(s, 200)
+
+        s, maya_notifs = maya.request("GET", "/api/notifications")
+        self.assertEqual(s, 200)
+        self.assertTrue(any(n["type"] == "OWNER_RESPONSE" and not n["isRead"] for n in maya_notifs["notifications"]))
+
+        # Mark all read for Maya
+        s, _ = maya.request("POST", "/api/notifications/read", {"all": True})
+        self.assertEqual(s, 200)
+        s, maya_after = maya.request("GET", "/api/notifications")
+        self.assertEqual(maya_after["unreadCount"], 0)
 
 
 if __name__ == "__main__":

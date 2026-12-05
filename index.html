@@ -22,7 +22,13 @@
   <header class="site-header">
     <div class="container header-inner">
       <button type="button" class="brand" data-nav="home" aria-label="AccessPulse Home">
-        <span class="brand-mark" aria-hidden="true">AP</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="4.5" r="2"/>
+            <path d="M9 9h5l1.5 5.5H19"/>
+            <path d="M10.5 14.5a4.5 4.5 0 1 1-4-2.5"/>
+          </svg>
+        </span>
         <span>AccessPulse</span>
       </button>
 
@@ -50,115 +56,156 @@
   <main id="main-content">
     <!-- ==================== 1. HOME VIEW ==================== -->
     <section id="view-home" class="view-section active" aria-labelledby="home-heading">
-      <div class="hero">
-        <div class="container hero-grid">
+      <div class="home-hero">
+        <div class="container home-hero-grid">
           <div>
-            <span class="eyebrow">Civic-Tech Accessibility Signal &bull; SQLite Live Prototype</span>
-            <h1 id="home-heading">Know before you go.</h1>
-            <p class="hero-tagline">Accessibility that changes. Information that keeps up.</p>
-            <p class="hero-desc">
-              A venue may have a lift or ramp on paper, yet a broken elevator or parked van can block access today.
-              AccessPulse tracks <strong>temporary accessibility barriers</strong> with timestamps, independent community confirmation, and verified place-owner updates.
+            <span class="home-pill-badge">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                <path d="m9 12 2 2 4-4"/>
+              </svg>
+              Civic-Tech Accessibility Signal
+            </span>
+            <h1 id="home-heading">Know <span class="accent-blue">Before</span><br />You <span class="accent-blue">Go.</span></h1>
+            <p class="home-hero-subtitle">Real-time accessibility information for a more inclusive world.</p>
+            <p class="home-hero-support">
+              AccessPulse helps you identify temporary accessibility barriers before visiting any public place.
             </p>
 
             <div class="hero-search-wrap">
-              <form id="heroSearchForm" class="hero-search-form" role="search" aria-label="Search sample public places">
+              <form id="heroSearchForm" class="home-search-bar" role="search" aria-label="Search sample public places">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                </svg>
                 <label for="heroSearchInput" class="sr-only">Search place name, area, or category</label>
                 <input
                   type="search"
                   id="heroSearchInput"
-                  placeholder="Search a place (e.g., MG Road Metro, Bowring Hospital, Library)..."
+                  placeholder="Search for places... (e.g. Metro, Hospital, Library)"
                   autocomplete="off"
                 />
-                <button type="submit" class="btn btn-primary">Search</button>
+                <button type="submit" class="btn btn-primary btn-pill">Search</button>
               </form>
               <div id="heroSuggestions" class="search-suggestions" hidden></div>
             </div>
 
-            <div class="hero-actions">
-              <button type="button" class="btn btn-primary" data-nav="map">Explore Live Map</button>
-              <button type="button" class="btn btn-teal" data-nav="report">Report an Accessibility Issue</button>
-              <button type="button" class="btn btn-outline" id="heroSignInBtn">Sign In / Demo Accounts</button>
+            <div class="home-cta-row">
+              <button type="button" class="btn btn-primary btn-pill" data-nav="map">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+                </svg>
+                Explore Accessible Places
+              </button>
+              <button type="button" class="btn btn-outline btn-pill" data-nav="report">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>
+                </svg>
+                Report an Issue
+              </button>
             </div>
           </div>
 
-          <aside class="hero-summary-card" aria-label="Live sample dataset summary">
-            <h2>
-              <span>Live Sample Snapshot</span>
-              <span class="status-badge neutral">SQLite Data</span>
-            </h2>
-            <div class="stat-grid" id="homeStatsGrid"></div>
-            <p class="field-hint" style="margin: 0;">
-              <strong>Single-Account Model:</strong> One account works everywhere. Verified place owners manage only their approved place(s) and can still submit visitor reports for any other venue.
-            </p>
-          </aside>
+          <div class="hero-photo-wrap">
+            <img
+              src="/hero-entrance.jpg"
+              alt="Modern accessible public building entrance with a concrete wheelchair ramp and stainless steel handrails"
+            />
+          </div>
         </div>
       </div>
 
-      <!-- Map Status Legend -->
-      <div class="container section-block">
-        <h2 class="section-title">How to read AccessPulse status markers</h2>
-        <p class="section-subtitle">
-          Status combines report state, verification, and recency — and never relies on colour alone.
-        </p>
+      <!-- Live Statistics Strip (Populated from SQLite /api/analytics) -->
+      <div class="container">
+        <div id="homeStatsGrid" class="stats-strip" aria-label="Live platform statistics"></div>
+      </div>
 
-        <div class="legend-grid">
-          <article class="legend-card">
-            <span class="status-badge red">&#9888; RED &mdash; Active Reported Barrier</span>
-            <h3>Confirmed obstacle present</h3>
-            <p>
-              At least one confirmed, unresolved accessibility barrier is currently recorded for this place (e.g., broken lift or blocked ramp).
-            </p>
+      <!-- How AccessPulse Works -->
+      <div class="container how-section">
+        <h2>How AccessPulse Works</h2>
+        <p class="how-subtitle">A simpler, more accessible world &mdash; together.</p>
+
+        <div class="how-row">
+          <article class="how-card">
+            <div class="how-icon blue" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+            </div>
+            <div>
+              <h3>Explore</h3>
+              <p>Find accessibility information about public places.</p>
+            </div>
           </article>
 
-          <article class="legend-card">
-            <span class="status-badge yellow">&#9203; YELLOW &mdash; Needs Attention</span>
-            <h3>Unverified, disputed, or stale</h3>
-            <p>
-              No confirmed active barrier, but one or more reports are newly submitted, disputed, outdated, or awaiting resolution confirmation.
-            </p>
+          <span class="how-arrow" aria-hidden="true">&rarr;</span>
+
+          <article class="how-card">
+            <div class="how-icon indigo" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>
+              </svg>
+            </div>
+            <div>
+              <h3>Report</h3>
+              <p>Report temporary accessibility barriers.</p>
+            </div>
           </article>
 
-          <article class="legend-card">
-            <span class="status-badge green">&#10003; GREEN &mdash; No Active Reports</span>
-            <h3>No current complaints recorded</h3>
-            <p>
-              No active or pending accessibility barriers are currently recorded on AccessPulse for this location.
-            </p>
-          </article>
-        </div>
+          <span class="how-arrow" aria-hidden="true">&rarr;</span>
 
-        <div class="disclaimer-box" role="note">
-          <strong>Important Green-Status Disclaimer:</strong> Green does <strong>not</strong> certify or guarantee that a place is fully accessible. It only indicates that AccessPulse currently has no active accessibility complaints recorded for that location. Always verify critical arrangements with the venue when needed.
+          <article class="how-card">
+            <div class="how-icon green" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>
+              </svg>
+            </div>
+            <div>
+              <h3>Verify</h3>
+              <p>Help keep information accurate.</p>
+            </div>
+          </article>
         </div>
       </div>
 
-      <!-- How It Works -->
-      <div class="container section-block" style="padding-top: 0;">
-        <h2 class="section-title">How AccessPulse works</h2>
-        <p class="section-subtitle">A transparent loop between visitors, independent verifiers, and verified place owners.</p>
-        <div class="steps-grid">
-          <article class="step-card">
-            <span class="step-num" aria-hidden="true">1</span>
-            <h3>Search &amp; check freshness</h3>
-            <p>
-              Look up a transit station, hospital, library, or campus. See active barriers alongside when each report was last confirmed.
-            </p>
-          </article>
-          <article class="step-card">
-            <span class="step-num" aria-hidden="true">2</span>
-            <h3>Report or confirm barriers</h3>
-            <p>
-              Signed-in visitors submit structured issues with optional photos, or confirm/dispute an existing report from another visitor.
-            </p>
-          </article>
-          <article class="step-card">
-            <span class="step-num" aria-hidden="true">3</span>
-            <h3>Owner updates &amp; audit trail</h3>
-            <p>
-              Admin-verified facility owners post official responses and handling updates for their own places without erasing community report history.
-            </p>
-          </article>
+      <!-- Accessibility Status Guide -->
+      <div class="container">
+        <div class="status-guide-strip" role="region" aria-label="Accessibility Status Guide">
+          <div class="status-guide-title">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>
+            </svg>
+            <span>Accessibility Status Guide</span>
+          </div>
+
+          <div class="status-guide-items">
+            <div class="status-guide-item">
+              <span class="guide-dot green" aria-hidden="true">&#10003;</span>
+              <div>
+                <strong>Green</strong>
+                <span>No active reports recorded.</span>
+              </div>
+            </div>
+
+            <div class="status-guide-item">
+              <span class="guide-dot yellow" aria-hidden="true">!</span>
+              <div>
+                <strong>Yellow</strong>
+                <span>Needs attention.</span>
+              </div>
+            </div>
+
+            <div class="status-guide-item">
+              <span class="guide-dot red" aria-hidden="true">!</span>
+              <div>
+                <strong>Red</strong>
+                <span>Active accessibility barrier reported.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="status-guide-note" role="note">
+            Note: Green status does not guarantee complete physical accessibility.
+          </div>
         </div>
       </div>
     </section>
@@ -469,11 +516,25 @@
 
   <footer class="site-footer">
     <div class="container footer-grid">
-      <div>
-        <strong>AccessPulse</strong> &mdash; "Accessibility that changes. Information that keeps up."
+      <div class="footer-brand">
+        <span class="brand-mark" style="width:28px;height:28px;border-radius:8px;" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="4.5" r="2"/><path d="M9 9h5l1.5 5.5H19"/><path d="M10.5 14.5a4.5 4.5 0 1 1-4-2.5"/>
+          </svg>
+        </span>
+        <span>AccessPulse</span>
       </div>
-      <div>
-        Informational community prototype. Always verify critical access arrangements with the venue.
+
+      <nav class="footer-nav" aria-label="Footer navigation">
+        <button type="button" class="footer-nav-btn" data-nav="home">Home</button>
+        <button type="button" class="footer-nav-btn" data-nav="map">Explore Map</button>
+        <button type="button" class="footer-nav-btn" data-nav="verify">Verify Queue</button>
+        <button type="button" class="footer-nav-btn" data-nav="report">Report an Issue</button>
+        <button type="button" class="footer-nav-btn" data-nav="about">About</button>
+      </nav>
+
+      <div style="font-size:0.82rem;color:var(--slate-500);">
+        Accessibility that changes. Information that keeps up.
       </div>
     </div>
   </footer>

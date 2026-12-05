@@ -3,6 +3,7 @@ AccessPulse — Threaded Python HTTP Server + REST API + SQLite Persistence
 Zero external dependencies required (Python 3.10+ standard library).
 """
 import base64
+import difflib
 import json
 import mimetypes
 import os
@@ -156,7 +157,8 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
             (token, user_id, now.isoformat(), expires.isoformat()),
         )
         conn.commit()
-        return f"{SESSION_COOKIE_NAME}={token}; HttpOnly; Path=/; SameSite=Lax"
+        secure_flag = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+        return f"{SESSION_COOKIE_NAME}={token}; HttpOnly; Path=/; SameSite=Lax{secure_flag}"
 
     def _serve_static(self, rel_path: str) -> None:
         if rel_path == "/":
@@ -183,6 +185,8 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime or "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
+        if target.endswith((".html", ".js", ".css")):
+            self.send_header("Cache-Control", "no-cache, must-revalidate")
         self.end_headers()
         self.wfile.write(data)
 
@@ -191,7 +195,7 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
     # --------------------------------------------------------
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
-        path = parsed.path
+        path = parsed.path.rstrip("/") or "/"
         query = urllib.parse.parse_qs(parsed.query)
 
         if not path.startswith("/api/"):
@@ -247,6 +251,8 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
 
             if path == "/api/analytics":
                 fset = db.get_freshness_settings(conn)
+                places_tracked = conn.execute("SELECT COUNT(*) FROM places").fetchone()[0]
+                verifications_count = conn.execute("SELECT COUNT(*) FROM verifications").fetchone()[0]
                 rows = conn.execute(
                     "SELECT c.*, p.name AS place_name FROM complaints c JOIN places p ON p.place_id = c.place_id WHERE c.is_hidden = 0 AND c.status != 'WITHDRAWN'"
                 ).fetchall()
@@ -273,6 +279,10 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                 self._send_json(
                     200,
                     {
+                        "placesTracked": places_tracked,
+                        "activeReports": by_status["ACTIVE"] + by_status["ATTENTION"],
+                        "communityVerifications": verifications_count,
+                        "resolvedIssues": by_status["RESOLVED"],
                         "totalComplaints": len(rows),
                         "byStatus": by_status,
                         "byCategory": sorted(
@@ -606,6 +616,38 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/api/notifications":
+                if not user:
+                    self._send_json(401, {"error": "Sign in required."})
+                    return
+                rows = conn.execute(
+                    "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 25",
+                    (user["id"],),
+                ).fetchall()
+                unread_count = conn.execute(
+                    "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
+                    (user["id"],),
+                ).fetchone()[0]
+                self._send_json(
+                    200,
+                    {
+                        "unreadCount": unread_count,
+                        "notifications": [
+                            {
+                                "id": n["notification_id"],
+                                "type": n["type"],
+                                "message": n["message"],
+                                "targetView": n["target_view"],
+                                "targetPlaceId": n["target_place_id"],
+                                "isRead": bool(n["is_read"]),
+                                "createdAt": n["created_at"],
+                            }
+                            for n in rows
+                        ],
+                    },
+                )
+                return
+
             self._send_json(404, {"error": "API endpoint not found."})
         finally:
             conn.close()
@@ -614,7 +656,7 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
     # HTTP POST & PATCH
     # --------------------------------------------------------
     def do_POST(self):
-        path = urllib.parse.urlparse(self.path).path
+        path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
         if not path.startswith("/api/"):
             self._send_json(404, {"error": "Endpoint not found."})
             return
@@ -700,7 +742,27 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/demo/reset":
+                if os.environ.get("AP_DISABLE_DEMO_RESET") == "1":
+                    self._send_json(403, {"error": "Demo reset is disabled in production mode."})
+                    return
                 db.seed_database(conn, force=True)
+                self._send_json(200, {"ok": True})
+                return
+
+            if path == "/api/notifications/read":
+                if not user:
+                    self._send_json(401, {"error": "Sign in required."})
+                    return
+                if body.get("all"):
+                    conn.execute("UPDATE notifications SET is_read = 1 WHERE user_id = ?", (user["id"],))
+                else:
+                    nid = (body.get("notificationId") or "").strip()
+                    if nid:
+                        conn.execute(
+                            "UPDATE notifications SET is_read = 1 WHERE notification_id = ? AND user_id = ?",
+                            (nid, user["id"]),
+                        )
+                conn.commit()
                 self._send_json(200, {"ok": True})
                 return
 
@@ -714,6 +776,7 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                 title = (body.get("title") or "").strip()
                 description = (body.get("description") or "").strip()
                 observed_at = (body.get("observedAt") or "").strip() or db.utc_now_iso()
+                allow_distinct = bool(body.get("allowDistinct"))
 
                 valid_cats = {c["id"] for c in db.REPORT_CATEGORIES}
                 if not place_id or category not in valid_cats or len(title) < 5 or len(description) < 10:
@@ -722,10 +785,55 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                         {"error": "Provide a valid place, category, title (5+ chars), and description (10+ chars)."},
                     )
                     return
-                place_exists = conn.execute("SELECT 1 FROM places WHERE place_id = ?", (place_id,)).fetchone()
-                if not place_exists:
+                place_row = conn.execute("SELECT name FROM places WHERE place_id = ?", (place_id,)).fetchone()
+                if not place_row:
                     self._send_json(404, {"error": "Selected place does not exist."})
                     return
+
+                # Harder Backend Duplicate Check
+                open_same = conn.execute(
+                    """
+                    SELECT complaint_id, reporter_id, title, description, status, created_at
+                    FROM complaints
+                    WHERE place_id = ? AND category = ? AND is_hidden = 0
+                      AND status NOT IN ('RESOLVED', 'EXPIRED', 'WITHDRAWN')
+                    ORDER BY created_at DESC
+                    """,
+                    (place_id, category),
+                ).fetchall()
+                norm_new = f"{title} {description}".lower().strip()
+                cutoff_24h = datetime.now(timezone.utc) - timedelta(hours=24)
+                for ex in open_same:
+                    ex_payload = {
+                        "id": ex["complaint_id"],
+                        "title": ex["title"],
+                        "status": ex["status"],
+                        "sameReporter": ex["reporter_id"] == user["id"],
+                    }
+                    ex_dt = datetime.fromisoformat(ex["created_at"])
+                    if ex_dt.tzinfo is None:
+                        ex_dt = ex_dt.replace(tzinfo=timezone.utc)
+                    if ex["reporter_id"] == user["id"] and ex_dt >= cutoff_24h:
+                        self._send_json(
+                            409,
+                            {
+                                "error": f"Duplicate blocked: You already have an open report in this category here (\"{ex['title']}\").",
+                                "existingComplaint": ex_payload,
+                            },
+                        )
+                        return
+                    if not allow_distinct:
+                        norm_ex = f"{ex['title']} {ex['description']}".lower().strip()
+                        sim = difflib.SequenceMatcher(None, norm_new, norm_ex).ratio()
+                        if title.lower() == ex["title"].strip().lower() or sim >= 0.62:
+                            self._send_json(
+                                409,
+                                {
+                                    "error": f"A similar open report already exists here (\"{ex['title']}\"). Confirm the existing report instead, or submit as a separate barrier.",
+                                    "existingComplaint": ex_payload,
+                                },
+                            )
+                            return
 
                 try:
                     photo_filename = save_validated_image(body.get("photoDataUrl"))
@@ -750,6 +858,21 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                     "INSERT INTO complaint_history (history_id, complaint_id, actor_id, actor_label, action_type, old_status, new_status, note, created_at) VALUES (?, ?, ?, ?, 'Submitted report', NULL, 'NEW_UNVERIFIED', 'Initial observation logged.', ?)",
                     (f"hist-{secrets.token_hex(6)}", cid, user["id"], user["name"], now_iso),
                 )
+                # Notify approved owners of this place
+                owners = conn.execute(
+                    "SELECT user_id FROM place_owners WHERE place_id = ? AND verification_status = 'APPROVED'",
+                    (place_id,),
+                ).fetchall()
+                for ow in owners:
+                    if ow["user_id"] != user["id"]:
+                        db.create_notification(
+                            conn,
+                            ow["user_id"],
+                            "NEW_COMPLAINT",
+                            f"New report at {place_row['name']}: \"{title}\"",
+                            target_view="owner",
+                            target_place_id=place_id,
+                        )
                 conn.commit()
                 row = conn.execute("SELECT * FROM complaints WHERE complaint_id = ?", (cid,)).fetchone()
                 self._send_json(201, {"complaint": db.serialize_complaint(conn, row)})
@@ -774,33 +897,26 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
 
                 now_iso = db.utc_now_iso()
                 old_status = rep["status"]
+                eff_status = db.get_effective_status(dict(rep), db.get_freshness_settings(conn))
+                confirm_users, dispute_users = db.get_active_verification_stances(conn, cid)
 
                 if action == "CONFIRM":
-                    dup = conn.execute(
-                        "SELECT 1 FROM verifications WHERE complaint_id = ? AND user_id = ? AND verification_type = 'CONFIRM'",
-                        (cid, user["id"]),
-                    ).fetchone()
-                    if dup:
+                    if user["id"] in confirm_users and eff_status != "NEEDS_RECONFIRMATION":
                         self._send_json(409, {"error": "You have already confirmed this report."})
                         return
                     conn.execute(
                         "INSERT INTO verifications (verification_id, complaint_id, user_id, verification_type, note, created_at) VALUES (?, ?, ?, 'CONFIRM', ?, ?)",
                         (f"ver-{secrets.token_hex(6)}", cid, user["id"], note or "Confirmed still present", now_iso),
                     )
-                    confirm_count = conn.execute(
-                        "SELECT COUNT(DISTINCT user_id) FROM verifications WHERE complaint_id = ? AND verification_type = 'CONFIRM'",
-                        (cid,),
-                    ).fetchone()[0]
-                    dispute_count = conn.execute(
-                        "SELECT COUNT(DISTINCT user_id) FROM verifications WHERE complaint_id = ? AND verification_type = 'DISPUTE'",
-                        (cid,),
-                    ).fetchone()[0]
+                    confirm_users, dispute_users = db.get_active_verification_stances(conn, cid)
+                    confirm_count = len(confirm_users)
+                    dispute_count = len(dispute_users)
 
                     new_status = old_status
                     new_vstate = rep["verification_state"]
                     if confirm_count >= 2 and dispute_count == 0:
                         new_vstate = "COMMUNITY_CONFIRMED"
-                        if old_status in ("NEW_UNVERIFIED", "NEEDS_RECONFIRMATION", "RESOLUTION_SUBMITTED"):
+                        if old_status in ("NEW_UNVERIFIED", "NEEDS_RECONFIRMATION", "RESOLUTION_SUBMITTED", "DISPUTED"):
                             new_status = "CONFIRMED_ACTIVE"
 
                     conn.execute(
@@ -827,11 +943,7 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                     )
 
                 elif action == "DISPUTE":
-                    dup = conn.execute(
-                        "SELECT 1 FROM verifications WHERE complaint_id = ? AND user_id = ? AND verification_type = 'DISPUTE'",
-                        (cid, user["id"]),
-                    ).fetchone()
-                    if dup:
+                    if user["id"] in dispute_users:
                         self._send_json(409, {"error": "You have already disputed this report."})
                         return
                     conn.execute(
@@ -864,6 +976,15 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                         (f"hist-{secrets.token_hex(6)}", cid, user["id"], f"{user['name']} (Community Visitor)", old_status, note or "Visitor reported issue returned.", now_iso),
                     )
 
+                if rep["reporter_id"] != user["id"]:
+                    db.create_notification(
+                        conn,
+                        rep["reporter_id"],
+                        f"VERIFY_{action}",
+                        f"{user['name']} marked \"{rep['title']}\" as {action.lower()}.",
+                        target_view="map",
+                        target_place_id=rep["place_id"],
+                    )
                 conn.commit()
                 updated = conn.execute("SELECT * FROM complaints WHERE complaint_id = ?", (cid,)).fetchone()
                 self._send_json(200, {"complaint": db.serialize_complaint(conn, updated)})
@@ -974,6 +1095,15 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                     "INSERT INTO complaint_history (history_id, complaint_id, actor_id, actor_label, action_type, old_status, new_status, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (f"hist-{secrets.token_hex(6)}", cid, user["id"], f"{user['name']} (Verified Owner)", f"Owner updated status to {stage_label}", old_status, new_status, response_text, now_iso),
                 )
+                if rep["reporter_id"] != user["id"]:
+                    db.create_notification(
+                        conn,
+                        rep["reporter_id"],
+                        "OWNER_RESPONSE",
+                        f"Owner updated \"{rep['title']}\" to {stage_label}: {response_text[:80]}",
+                        target_view="dashboard",
+                        target_place_id=rep["place_id"],
+                    )
                 conn.commit()
                 updated = conn.execute("SELECT * FROM complaints WHERE complaint_id = ?", (cid,)).fetchone()
                 self._send_json(200, {"complaint": db.serialize_complaint(conn, updated)})
@@ -1041,6 +1171,16 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                 conn.execute(
                     "INSERT INTO audit_logs (audit_id, actor_id, action, target_type, target_id, details, created_at) VALUES (?, ?, ?, 'OWNERSHIP_CLAIM', ?, ?, ?)",
                     (f"aud-{secrets.token_hex(6)}", user["id"], f"CLAIM_{decision}", claim_id, note or decision, now_iso),
+                )
+                place_info = conn.execute("SELECT name FROM places WHERE place_id = ?", (claim["place_id"],)).fetchone()
+                place_lbl = place_info["name"] if place_info else claim["place_id"]
+                db.create_notification(
+                    conn,
+                    claim["user_id"],
+                    f"CLAIM_{decision}",
+                    f"Your ownership claim for {place_lbl} was {decision.lower()}.",
+                    target_view="owner" if decision == "APPROVED" else "dashboard",
+                    target_place_id=claim["place_id"],
                 )
                 conn.commit()
                 self._send_json(200, {"ok": True})
@@ -1198,12 +1338,44 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
                 self._send_json(200, {"ok": True})
                 return
 
+            if path == "/api/notifications":
+                if not user:
+                    self._send_json(401, {"error": "Sign in required."})
+                    return
+                rows = conn.execute(
+                    "SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 25",
+                    (user["id"],),
+                ).fetchall()
+                unread_count = conn.execute(
+                    "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
+                    (user["id"],),
+                ).fetchone()[0]
+                self._send_json(
+                    200,
+                    {
+                        "unreadCount": unread_count,
+                        "notifications": [
+                            {
+                                "id": n["notification_id"],
+                                "type": n["type"],
+                                "message": n["message"],
+                                "targetView": n["target_view"],
+                                "targetPlaceId": n["target_place_id"],
+                                "isRead": bool(n["is_read"]),
+                                "createdAt": n["created_at"],
+                            }
+                            for n in rows
+                        ],
+                    },
+                )
+                return
+
             self._send_json(404, {"error": "API endpoint not found."})
         finally:
             conn.close()
 
     def do_PATCH(self):
-        path = urllib.parse.urlparse(self.path).path
+        path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
         if not path.startswith("/api/complaints/"):
             self._send_json(404, {"error": "Endpoint not found."})
             return
@@ -1262,13 +1434,24 @@ class AccessPulseHandler(BaseHTTPRequestHandler):
             conn.close()
 
 
+class AccessPulseHTTPServer(ThreadingHTTPServer):
+    # On Windows, SO_REUSEADDR lets a second server bind over an existing server on the same port.
+    allow_reuse_address = os.name != "nt"
+
+
 def run_server(host: str = "127.0.0.1", port: int = 8000) -> None:
     init_app_db(db.DB_PATH)
-    server = ThreadingHTTPServer((host, port), AccessPulseHandler)
+    try:
+        server = AccessPulseHTTPServer((host, port), AccessPulseHandler)
+    except OSError as exc:
+        raise SystemExit(
+            f"Port {port} is already in use ({exc}). Stop any older server instance or set PORT=8080."
+        ) from exc
     print(f"AccessPulse full-stack server running at http://{host}:{port}")
     server.serve_forever()
 
 
 if __name__ == "__main__":
+    host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
-    run_server(port=port)
+    run_server(host=host, port=port)

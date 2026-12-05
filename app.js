@@ -11,6 +11,8 @@ const state = {
     freshnessHalfLifeHours: 6
   },
   places: [],
+  analytics: null,
+  notifications: { unreadCount: 0, notifications: [] },
   selectedPlaceId: null,
   sidePanelMode: 'details', // 'details' | 'list'
   mapSearchQuery: '',
@@ -29,6 +31,7 @@ const state = {
 async function api(url, options = {}) {
   const res = await fetch(url, {
     credentials: 'same-origin',
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers || {})
@@ -44,6 +47,7 @@ async function api(url, options = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (${res.status})`);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data;
@@ -106,6 +110,21 @@ function formatStatusLabel(status) {
   return map[status] || status;
 }
 
+function getConfirmButtonState(rep, user) {
+  const eff = rep.effectiveStatus;
+  const alreadyConfirmed = Boolean(user && rep.confirmations?.includes(user.id));
+  if (!alreadyConfirmed) {
+    return { disabled: false, label: 'Still Present (Confirm)' };
+  }
+  if (eff === 'NEEDS_RECONFIRMATION') {
+    return { disabled: false, label: 'Still Present (Reconfirm)' };
+  }
+  if ((rep.confirmations?.length || 0) <= 1) {
+    return { disabled: true, label: 'Submitted by You (Awaiting 2nd User)' };
+  }
+  return { disabled: true, label: 'Confirmed by You' };
+}
+
 function formatVerificationLabel(report) {
   const count = report.confirmations?.length || 0;
   const disputes = report.disputes?.length || 0;
@@ -125,9 +144,23 @@ function formatVerificationLabel(report) {
    Data Loading
    ============================================================ */
 async function refreshSessionAndPlaces() {
-  const [meRes, placesRes] = await Promise.all([api('/api/auth/me'), api('/api/places')]);
+  const [meRes, placesRes, analyticsRes] = await Promise.all([
+    api('/api/auth/me'),
+    api('/api/places'),
+    api('/api/analytics')
+  ]);
   state.currentUser = meRes.user;
   state.places = placesRes.places || [];
+  state.analytics = analyticsRes;
+  if (state.currentUser) {
+    try {
+      state.notifications = await api('/api/notifications');
+    } catch {
+      state.notifications = { unreadCount: 0, notifications: [] };
+    }
+  } else {
+    state.notifications = { unreadCount: 0, notifications: [] };
+  }
   if (!state.selectedPlaceId && state.places.length > 0) {
     state.selectedPlaceId = state.places[0].id;
   } else if (state.selectedPlaceId && !state.places.some((p) => p.id === state.selectedPlaceId)) {
@@ -157,7 +190,7 @@ function renderHeaderAuth() {
 
   if (!user) {
     authArea.innerHTML = `
-      <button type="button" class="btn btn-primary btn-sm" id="openAuthModalBtn">Sign In / Register</button>
+      <button type="button" class="btn btn-primary btn-sm btn-pill" id="openAuthModalBtn">Sign In / Register</button>
     `;
     document.getElementById('openAuthModalBtn').addEventListener('click', () => openAuthModal('login'));
   } else {
@@ -167,13 +200,71 @@ function renderHeaderAuth() {
         : user.ownedPlaceIds?.length > 0
         ? `Owner (${user.ownedPlaceIds.length})`
         : 'Visitor';
+    const unread = state.notifications?.unreadCount || 0;
+    const notifItems = state.notifications?.notifications || [];
     authArea.innerHTML = `
+      <div class="notif-wrap">
+        <button type="button" class="notif-btn" id="notifBellBtn" aria-label="Notifications (${unread} unread)" aria-expanded="false">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+          </svg>
+          ${unread > 0 ? `<span class="notif-badge">${unread}</span>` : ''}
+        </button>
+        <div id="notifDropdown" class="notif-dropdown" hidden>
+          <div class="notif-dropdown-header">
+            <span>Notifications (${unread} unread)</span>
+            ${unread > 0 ? `<button type="button" class="btn btn-outline btn-sm" id="markAllReadBtn" style="padding:0.18rem 0.5rem;font-size:0.74rem;">Mark all read</button>` : ''}
+          </div>
+          ${
+            notifItems.length === 0
+              ? `<div style="padding:0.9rem;font-size:0.84rem;color:var(--slate-500);">No notifications yet.</div>`
+              : notifItems
+                  .map(
+                    (n) => `
+                      <button type="button" class="notif-item ${n.isRead ? '' : 'unread'}" data-notif-id="${n.id}" data-notif-view="${escapeHtml(n.targetView)}" data-notif-place="${escapeHtml(n.targetPlaceId || '')}">
+                        <div style="font-size:0.84rem;font-weight:${n.isRead ? '500' : '700'};color:var(--navy);">${escapeHtml(n.message)}</div>
+                        <div style="font-size:0.74rem;color:var(--slate-500);margin-top:0.2rem;">${formatRelativeTime(n.createdAt)}</div>
+                      </button>
+                    `
+                  )
+                  .join('')
+          }
+        </div>
+      </div>
       <span class="user-chip" title="${escapeHtml(user.email)}">
         <span>${escapeHtml(user.name)}</span>
         <span class="status-badge neutral" style="padding:0.1rem 0.45rem;font-size:0.7rem;">${roleTag}</span>
       </span>
       <button type="button" class="btn btn-outline btn-sm" id="logoutBtn">Sign Out</button>
     `;
+
+    const bellBtn = document.getElementById('notifBellBtn');
+    const dropdown = document.getElementById('notifDropdown');
+    bellBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = dropdown.hidden;
+      dropdown.hidden = !willOpen;
+      bellBtn.setAttribute('aria-expanded', String(willOpen));
+    });
+    document.getElementById('markAllReadBtn')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) });
+      await refreshSessionAndPlaces();
+    });
+    dropdown.querySelectorAll('[data-notif-id]').forEach((item) => {
+      item.addEventListener('click', async () => {
+        await api('/api/notifications/read', {
+          method: 'POST',
+          body: JSON.stringify({ notificationId: item.dataset.notifId })
+        });
+        await refreshSessionAndPlaces();
+        navigateTo(item.dataset.notifView || 'map', {
+          placeId: item.dataset.notifPlace || undefined,
+          focusSelected: Boolean(item.dataset.notifPlace)
+        });
+      });
+    });
+
     document.getElementById('logoutBtn').addEventListener('click', async () => {
       await api('/api/auth/logout', { method: 'POST' });
       await refreshSessionAndPlaces();
@@ -342,31 +433,58 @@ function setupAuthModal() {
    ============================================================ */
 function renderHomeStats() {
   const grid = document.getElementById('homeStatsGrid');
-  let redCount = 0;
-  let yellowCount = 0;
-  let greenCount = 0;
-  for (const p of state.places) {
-    if (p.summary.color === 'RED') redCount++;
-    else if (p.summary.color === 'YELLOW') yellowCount++;
-    else greenCount++;
-  }
+  if (!grid) return;
+  const stats = state.analytics || {
+    placesTracked: state.places.length,
+    activeReports: 0,
+    communityVerifications: 0,
+    resolvedIssues: 0
+  };
 
   grid.innerHTML = `
-    <div class="stat-tile">
-      <span class="num">${state.places.length}</span>
-      <span class="lbl">Sample Places Tracked</span>
+    <div class="stats-strip-item">
+      <div class="stats-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+        </svg>
+      </div>
+      <div>
+        <span class="stats-num">${stats.placesTracked}</span>
+        <span class="stats-lbl">Places Tracked</span>
+      </div>
     </div>
-    <div class="stat-tile" style="border-color: var(--red-border); background: var(--red-bg);">
-      <span class="num" style="color: var(--red-text);">${redCount}</span>
-      <span class="lbl" style="color: var(--red-text);">Red (Active Barrier)</span>
+    <div class="stats-strip-item">
+      <div class="stats-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>
+        </svg>
+      </div>
+      <div>
+        <span class="stats-num">${stats.activeReports}</span>
+        <span class="stats-lbl">Active Accessibility Reports</span>
+      </div>
     </div>
-    <div class="stat-tile" style="border-color: var(--yellow-border); background: var(--yellow-bg);">
-      <span class="num" style="color: var(--yellow-text);">${yellowCount}</span>
-      <span class="lbl" style="color: var(--yellow-text);">Yellow (Needs Attention)</span>
+    <div class="stats-strip-item">
+      <div class="stats-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <span class="stats-num">${stats.communityVerifications}</span>
+        <span class="stats-lbl">Community Verifications</span>
+      </div>
     </div>
-    <div class="stat-tile" style="border-color: var(--green-border); background: var(--green-bg);">
-      <span class="num" style="color: var(--green-text);">${greenCount}</span>
-      <span class="lbl" style="color: var(--green-text);">Green (No Active Reports)</span>
+    <div class="stats-strip-item">
+      <div class="stats-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <span class="stats-num">${stats.resolvedIssues}</span>
+        <span class="stats-lbl">Resolved Issues</span>
+      </div>
     </div>
   `;
 }
@@ -691,7 +809,7 @@ function renderSidePanel(filteredPlaces) {
                 ? 'red'
                 : 'yellow';
 
-            const userAlreadyConfirmed = Boolean(currentUser && rep.confirmations.includes(currentUser.id));
+            const confirmBtn = getConfirmButtonState(rep, currentUser);
             const userAlreadyDisputed = Boolean(currentUser && rep.disputes.includes(currentUser.id));
 
             return `
@@ -733,8 +851,8 @@ function renderSidePanel(filteredPlaces) {
                 ${
                   !isResolvedOrExpired
                     ? `<div class="report-actions">
-                         <button type="button" class="btn btn-outline btn-sm" data-verify-action="CONFIRM" data-report-id="${rep.id}" ${userAlreadyConfirmed ? 'disabled' : ''}>
-                           ${userAlreadyConfirmed ? 'Confirmed by You' : 'Still Present (Confirm)'}
+                         <button type="button" class="btn btn-outline btn-sm" data-verify-action="CONFIRM" data-report-id="${rep.id}" ${confirmBtn.disabled ? 'disabled' : ''}>
+                           ${escapeHtml(confirmBtn.label)}
                          </button>
                          <button type="button" class="btn btn-outline btn-sm" data-verify-action="CLEAR" data-report-id="${rep.id}">
                            Barrier Cleared
@@ -994,6 +1112,10 @@ function setupReportForm() {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    submitReportWithOptions(false);
+  });
+
+  async function submitReportWithOptions(allowDistinct) {
     if (!state.currentUser) {
       openAuthModal('login');
       return;
@@ -1014,7 +1136,8 @@ function setupReportForm() {
           title,
           description,
           observedAt: observedVal ? new Date(observedVal).toISOString() : undefined,
-          photoDataUrl: state.uploadedPhotoDataUrl
+          photoDataUrl: state.uploadedPhotoDataUrl,
+          allowDistinct
         })
       });
 
@@ -1043,10 +1166,42 @@ function setupReportForm() {
       });
     } catch (err) {
       feedback.hidden = false;
-      feedback.className = 'alert-banner alert-error';
-      feedback.textContent = err.message;
+      const dup = err.status === 409 && err.data?.existingComplaint;
+      if (dup) {
+        feedback.className = 'alert-banner alert-warning';
+        feedback.innerHTML = `
+          <strong>${escapeHtml(err.message)}</strong>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.65rem;">
+            ${
+              !dup.sameReporter
+                ? `<button type="button" class="btn btn-primary btn-sm" id="confirmExistingDupBtn">Confirm Existing Report Instead</button>
+                   <button type="button" class="btn btn-outline btn-sm" id="submitDistinctDupBtn">Submit as Separate Barrier</button>`
+                : `<button type="button" class="btn btn-outline btn-sm" id="viewExistingDupBtn">View on Map</button>`
+            }
+          </div>
+        `;
+        document.getElementById('confirmExistingDupBtn')?.addEventListener('click', async () => {
+          await api(`/api/complaints/${dup.id}/verify`, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'CONFIRM' })
+          });
+          await refreshSessionAndPlaces();
+          feedback.hidden = true;
+          navigateTo('map', { placeId, focusSelected: true });
+        });
+        document.getElementById('submitDistinctDupBtn')?.addEventListener('click', () => {
+          submitReportWithOptions(true);
+        });
+        document.getElementById('viewExistingDupBtn')?.addEventListener('click', () => {
+          feedback.hidden = true;
+          navigateTo('map', { placeId, focusSelected: true });
+        });
+      } else {
+        feedback.className = 'alert-banner alert-error';
+        feedback.textContent = err.message;
+      }
     }
-  });
+  }
 }
 
 /* ============================================================
@@ -1243,7 +1398,15 @@ async function renderUserDashboard() {
       }
     });
   } catch (err) {
-    container.innerHTML = `<div class="alert-banner alert-error">${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `
+      <div class="alert-banner alert-error">
+        <strong>Unable to load Verify Queue:</strong> ${escapeHtml(err.message)}
+        <div style="margin-top:0.5rem;">
+          <button type="button" class="btn btn-outline btn-sm" id="retryVerifyQueueBtn">Retry</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('retryVerifyQueueBtn')?.addEventListener('click', renderVerifyQueue);
   }
 }
 
@@ -1757,7 +1920,15 @@ async function renderAdminDashboard() {
       }
     });
   } catch (err) {
-    container.innerHTML = `<div class="alert-banner alert-error">${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `
+      <div class="alert-banner alert-error">
+        <strong>Unable to load Verify Queue:</strong> ${escapeHtml(err.message)}
+        <div style="margin-top:0.5rem;">
+          <button type="button" class="btn btn-outline btn-sm" id="retryVerifyQueueBtn">Retry</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('retryVerifyQueueBtn')?.addEventListener('click', renderVerifyQueue);
   }
 }
 
@@ -1777,12 +1948,15 @@ async function renderVerifyQueue() {
     }
 
     container.innerHTML = `
+      <div style="margin-bottom:0.85rem;font-size:0.9rem;color:var(--slate-600);font-weight:600;">
+        Showing ${queue.length} report${queue.length === 1 ? '' : 's'} needing verification or reconfirmation
+      </div>
       <div id="verifyQueueFeedback" hidden></div>
       <div class="place-list">
         ${queue
           .map((rep) => {
             const cat = getCategoryMeta(rep.category);
-            const alreadyConfirmed = Boolean(state.currentUser && rep.confirmations.includes(state.currentUser.id));
+            const confirmBtn = getConfirmButtonState(rep, state.currentUser);
             const alreadyDisputed = Boolean(state.currentUser && rep.disputes.includes(state.currentUser.id));
             return `
               <article class="report-card">
@@ -1790,11 +1964,13 @@ async function renderVerifyQueue() {
                   <div>
                     <strong>${escapeHtml(rep.placeName)}</strong> &bull;
                     <span style="color:var(--slate-600);font-size:0.84rem;">${cat.icon} ${escapeHtml(cat.label)}</span>
+                    ${rep.placeAddress ? `<div style="font-size:0.78rem;color:var(--slate-500);">${escapeHtml(rep.placeAddress)}</div>` : ''}
                   </div>
                   <span class="status-badge yellow">${escapeHtml(formatStatusLabel(rep.effectiveStatus))}</span>
                 </div>
                 <h2 class="report-title">${escapeHtml(rep.title)}</h2>
                 <p class="report-desc">${escapeHtml(rep.description)}</p>
+                ${rep.photoUrl ? `<img src="${escapeHtml(rep.photoUrl)}" alt="Supporting barrier photo" class="report-photo" />` : ''}
                 <div class="report-signals">
                   <span class="signal-tag ${rep.freshness.tier === 'fresh' ? 'fresh' : 'stale'}">
                     Freshness: ${escapeHtml(rep.freshness.label)} (${rep.freshness.score}%)
@@ -1803,8 +1979,8 @@ async function renderVerifyQueue() {
                   <span class="signal-tag">Last confirmed: ${formatRelativeTime(rep.lastConfirmedAt)}</span>
                 </div>
                 <div class="report-actions">
-                  <button type="button" class="btn btn-primary btn-sm" data-q-action="CONFIRM" data-q-id="${rep.id}" ${alreadyConfirmed ? 'disabled' : ''}>
-                    ${alreadyConfirmed ? 'Confirmed by You' : 'Still Present'}
+                  <button type="button" class="btn btn-primary btn-sm" data-q-action="CONFIRM" data-q-id="${rep.id}" ${confirmBtn.disabled ? 'disabled' : ''}>
+                    ${escapeHtml(confirmBtn.label)}
                   </button>
                   <button type="button" class="btn btn-teal btn-sm" data-q-action="CLEAR" data-q-id="${rep.id}">
                     Barrier Cleared
@@ -1851,7 +2027,15 @@ async function renderVerifyQueue() {
       });
     });
   } catch (err) {
-    container.innerHTML = `<div class="alert-banner alert-error">${escapeHtml(err.message)}</div>`;
+    container.innerHTML = `
+      <div class="alert-banner alert-error">
+        <strong>Unable to load Verify Queue:</strong> ${escapeHtml(err.message)}
+        <div style="margin-top:0.5rem;">
+          <button type="button" class="btn btn-outline btn-sm" id="retryVerifyQueueBtn">Retry</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('retryVerifyQueueBtn')?.addEventListener('click', renderVerifyQueue);
   }
 }
 
@@ -1908,9 +2092,13 @@ async function init() {
   document.addEventListener('click', (e) => {
     const navBtn = e.target.closest('[data-nav]');
     if (navBtn) navigateTo(navBtn.dataset.nav);
+    if (!e.target.closest('.notif-wrap')) {
+      const dd = document.getElementById('notifDropdown');
+      if (dd) dd.hidden = true;
+    }
   });
 
-  document.getElementById('heroSignInBtn').addEventListener('click', () => openAuthModal('login'));
+  document.getElementById('heroSignInBtn')?.addEventListener('click', () => openAuthModal('login'));
 
   const mobileBtn = document.getElementById('mobileMenuToggle');
   const mainNav = document.getElementById('mainNav');

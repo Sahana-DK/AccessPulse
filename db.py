@@ -204,6 +204,18 @@ def init_schema(conn: sqlite3.Connection) -> None:
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS notifications (
+            notification_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            message TEXT NOT NULL,
+            target_view TEXT NOT NULL DEFAULT 'map',
+            target_place_id TEXT,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+        );
         """
     )
     conn.commit()
@@ -221,6 +233,32 @@ def init_schema(conn: sqlite3.Connection) -> None:
     for k, v in defaults.items():
         conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
     conn.commit()
+
+
+def create_notification(
+    conn: sqlite3.Connection,
+    user_id: str,
+    notif_type: str,
+    message: str,
+    target_view: str = "map",
+    target_place_id: str | None = None,
+) -> None:
+    """Insert an in-app notification row for a user."""
+    conn.execute(
+        """
+        INSERT INTO notifications (notification_id, user_id, type, message, target_view, target_place_id, is_read, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+        """,
+        (
+            f"notif-{secrets.token_hex(6)}",
+            user_id,
+            notif_type,
+            message,
+            target_view,
+            target_place_id,
+            utc_now_iso(),
+        ),
+    )
 
 
 def get_freshness_settings(conn: sqlite3.Connection) -> dict:
@@ -269,14 +307,28 @@ def get_effective_status(row: dict, settings: dict | None = None) -> str:
     return status
 
 
-def serialize_complaint(conn: sqlite3.Connection, row: sqlite3.Row, include_reporter_id: bool = False) -> dict:
-    cid = row["complaint_id"]
+def get_active_verification_stances(conn: sqlite3.Connection, cid: str) -> tuple[list[str], list[str]]:
+    """Return active-cycle (confirm_users, dispute_users) using each user's latest stance since the last CLEAR."""
     verifs = conn.execute(
-        "SELECT verification_id, user_id, verification_type, note, created_at FROM verifications WHERE complaint_id = ? ORDER BY created_at ASC",
+        "SELECT user_id, verification_type FROM verifications WHERE complaint_id = ? ORDER BY created_at ASC, rowid ASC",
         (cid,),
     ).fetchall()
-    confirm_users = list(dict.fromkeys(v["user_id"] for v in verifs if v["verification_type"] == "CONFIRM"))
-    dispute_users = list(dict.fromkeys(v["user_id"] for v in verifs if v["verification_type"] == "DISPUTE"))
+    start_idx = 0
+    for idx, v in enumerate(verifs):
+        if v["verification_type"] == "CLEAR":
+            start_idx = idx + 1
+    stances: dict[str, str] = {}
+    for v in verifs[start_idx:]:
+        if v["verification_type"] in ("CONFIRM", "DISPUTE"):
+            stances[v["user_id"]] = v["verification_type"]
+    confirm_users = [uid for uid, st in stances.items() if st == "CONFIRM"]
+    dispute_users = [uid for uid, st in stances.items() if st == "DISPUTE"]
+    return confirm_users, dispute_users
+
+
+def serialize_complaint(conn: sqlite3.Connection, row: sqlite3.Row, include_reporter_id: bool = False) -> dict:
+    cid = row["complaint_id"]
+    confirm_users, dispute_users = get_active_verification_stances(conn, cid)
 
     latest_owner_resp = conn.execute(
         """
@@ -424,6 +476,7 @@ def seed_database(conn: sqlite3.Connection, force: bool = False) -> None:
     if force:
         conn.executescript(
             """
+            DELETE FROM notifications;
             DELETE FROM audit_logs;
             DELETE FROM moderation_requests;
             DELETE FROM complaint_history;
